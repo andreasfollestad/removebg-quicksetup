@@ -47,6 +47,7 @@
     #results li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #results li:has(a) { white-space: normal; overflow: visible; }
     #clear-results { margin-top: 4px; padding: 8px 12px; font-size: 14px; }
+    .options { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-top:22px; padding-top:20px; border-top:1px solid #d6ded6; } .options label { font-size:14px; } .options select { width:100%; padding:9px; border:1px solid #b7c1b9; border-radius:8px; background:white; font:inherit; font-weight:400; } .options input[type=color] { height:42px; padding:3px; }
     .settings { border: 1px solid #d6ded6; border-radius: 10px; padding: 16px; margin: 22px 0 0; } .settings legend { font-weight: 650; padding: 0 5px; } .settings .toggle { display: flex; align-items: center; gap: 9px; } .settings input[type=checkbox] { width: auto; } .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-top: 14px; } .settings-grid label { font-size: 14px; } .settings-grid input, .settings-grid select { width: 100%; padding: 9px; border: 1px solid #b7c1b9; border-radius: 8px; font: inherit; background: white; } .settings p { margin-bottom: 0; }
     .settings-grid input, .settings-grid select { font-weight: 400; }
   </style>
@@ -61,6 +62,13 @@
     <form id="upload">
       <div id="dropzone" class="dropzone"><span class="upload-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><label for="image">Dra bilder hit, eller velg filer</label><p class="hint">JPG, PNG eller WebP · maks 10 MB per bilde</p><input id="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><p id="selection">Ingen bilder valgt.</p><ul id="files"></ul></div>
       <button id="clear-done" class="secondary" type="button" aria-label="Fjern ferdig behandlede filer fra listen" hidden>Tøm</button>
+      <div class="options" id="export-options">
+        <label>Bakgrunn<select name="background" id="background"><option value="solid">Ensfarget</option><option value="transparent">Gjennomsiktig</option><option value="gradient">Fargeovergang</option></select></label>
+        <label id="color-label">Farge<input type="color" name="color" value="#ffffff"></label>
+        <label id="color2-label" hidden>Sluttfarge<input type="color" name="color2" value="#d6e5d8"></label>
+        <label>Produktskygge<select name="shadow"><option value="off">Av</option><option value="on">På</option></select></label>
+        <label>Filformat<select name="format" id="format"><option value="png">PNG</option><option value="jpeg">JPG</option><option value="webp">WebP</option></select></label>
+      </div>
       <div><button id="folder" class="secondary" type="button">Output folder:</button><p id="folder-name" class="hint">Ingen mappe valgt.</p></div>
       <fieldset class="settings" id="settings"><legend>Størrelse og plassering</legend>
         <label class="toggle"><input type="checkbox" id="resize" name="resize"> Tilpass størrelse og sentrer produktet</label>
@@ -80,6 +88,9 @@
       const clearDone = document.querySelector('#clear-done');
       const clearResults = document.querySelector('#clear-results');
       const resize = document.querySelector('#resize'), resizeFields = document.querySelector('#resize-fields'), settings = document.querySelector('#settings');
+      const background = document.querySelector('#background'), format = document.querySelector('#format'), exportOptions = document.querySelector('#export-options');
+      function updateBackground() { document.querySelector('#color-label').hidden = background.value === 'transparent'; document.querySelector('#color2-label').hidden = background.value !== 'gradient'; const jpg = format.querySelector('option[value="jpeg"]'); jpg.disabled = background.value === 'transparent'; if (jpg.disabled && format.value === 'jpeg') format.value = 'png'; }
+      background.addEventListener('change', updateBackground); updateBackground();
       function toggleResize() { resizeFields.hidden = !resize.checked; for (const field of resizeFields.querySelectorAll('input, select')) field.disabled = !resize.checked; }
       resize.addEventListener('change', toggleResize); toggleResize();
       let files = [], folder = null, busy = false;
@@ -117,10 +128,10 @@
         try { folder = await window.showDirectoryPicker({ mode: 'readwrite' }); folderName.textContent = `Valgt mappe: ${folder.name}`; }
         catch (error) { if (error.name !== 'AbortError') folderName.textContent = 'Kunne ikke velge mappe. Prøv igjen.'; }
       });
-      async function saveUnique(blob, filename) {
+      async function saveUnique(blob, filename, extension) {
         const base = filename.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_') || 'bilde';
         for (let n = 0; n < 10000; n++) {
-          const name = `${base}-hvit-bakgrunn${n ? `-${n}` : ''}.png`;
+          const name = `${base}-redigert${n ? `-${n}` : ''}.${extension}`;
           try { await folder.getFileHandle(name); }
           catch (error) {
             if (error.name !== 'NotFoundError') throw error;
@@ -159,7 +170,8 @@
           if (small.length && !window.confirm(`${small.length} bilde(r) er mye mindre enn valgt størrelse og kan bli uklare:\n\n${small.slice(0, 5).join('\n')}${small.length > 5 ? '\n…' : ''}\n\nBruk helst originalbilder med høyere oppløsning. Vil du fortsette likevel?`)) return;
         }
         const resizeOptions = new FormData(form);
-        busy = true; button.disabled = true; input.disabled = true; folderButton.disabled = true; clearResults.disabled = true; settings.disabled = true; renderFiles();
+        const extension = resizeOptions.get('format') === 'jpeg' ? 'jpg' : resizeOptions.get('format');
+        busy = true; button.disabled = true; input.disabled = true; folderButton.disabled = true; clearResults.disabled = true; settings.disabled = true; for (const field of exportOptions.querySelectorAll('input, select')) field.disabled = true; renderFiles();
         let success = 0;
         for (const [index, entry] of pending.entries()) {
           const file = entry.file;
@@ -168,19 +180,19 @@
           try {
             if (file.size > 10 * 1024 * 1024) throw new Error('Bildet er over 10 MB.');
             const body = new FormData(); body.append('image', file);
-            for (const name of ['resize', 'width', 'height', 'mode', 'padding']) if (resizeOptions.has(name)) body.append(name, resizeOptions.get(name));
+            for (const name of ['resize', 'width', 'height', 'mode', 'padding', 'background', 'color', 'color2', 'format', 'shadow']) if (resizeOptions.has(name)) body.append(name, resizeOptions.get(name));
             const response = await fetch('/process', { method: 'POST', body });
             if (!response.ok) { let message = 'Kunne ikke behandle bildet.'; try { message = (await response.json()).error || message; } catch (_) {} throw new Error(message); }
             const blob = await response.blob();
             entry.done = true;
-            try { const name = await saveUnique(blob, file.name); item.textContent = `Lagret: ${name}`; success++; }
-            catch (_) { const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `${file.name.replace(/\.[^.]+$/, '')}-hvit-bakgrunn.png`; link.textContent = 'Last ned resultatet manuelt'; item.append(document.createTextNode(`${file.name}: Kunne ikke lagre i mappen. `), link); }
+            try { const name = await saveUnique(blob, file.name, extension); item.textContent = `Lagret: ${name}`; success++; }
+            catch (_) { const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `${file.name.replace(/\.[^.]+$/, '')}-redigert.${extension}`; link.textContent = 'Last ned resultatet manuelt'; item.append(document.createTextNode(`${file.name}: Kunne ikke lagre i mappen. `), link); }
             renderFiles();
           } catch (error) { item.textContent = `${file.name}: ${error.message || 'Noe gikk galt.'}`; }
           item.title = item.textContent;
         }
         status.textContent = `Ferdig. ${success} av ${pending.length} bilder lagret i mappen. Se eventuelle feilmeldinger under.`;
-        busy = false; button.disabled = false; input.disabled = false; folderButton.disabled = false; clearResults.disabled = false; settings.disabled = false; renderFiles();
+        busy = false; button.disabled = false; input.disabled = false; folderButton.disabled = false; clearResults.disabled = false; settings.disabled = false; for (const field of exportOptions.querySelectorAll('input, select')) field.disabled = false; updateBackground(); renderFiles();
       });
     </script>
     {% endif %}

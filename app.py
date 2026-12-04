@@ -8,7 +8,7 @@ from functools import wraps
 
 import requests
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageColor, ImageOps, UnidentifiedImageError
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SESSION_SECRET', os.urandom(32))
@@ -19,7 +19,7 @@ API = 'https://api.photofig.com/v1'
 login_attempts = deque()
 
 
-def compose_image(image, options):
+def compose_image(image, options, background='solid', color='#ffffff', color2='#ffffff'):
     image = ImageOps.exif_transpose(image).convert('RGBA')
     if options:
         width, height, mode, padding = options
@@ -33,12 +33,19 @@ def compose_image(image, options):
             image = ImageOps.fit(image, (inner_width, inner_height), method=Image.Resampling.LANCZOS)
         else:
             image = ImageOps.contain(image, (inner_width, inner_height), method=Image.Resampling.LANCZOS)
-        canvas = Image.new('RGBA', (width, height), 'white')
-        canvas.alpha_composite(image, ((width - image.width) // 2, (height - image.height) // 2))
-        return canvas.convert('RGB')
-    canvas = Image.new('RGBA', image.size, 'white')
-    canvas.alpha_composite(image)
-    return canvas.convert('RGB')
+        size = (width, height)
+        position = ((width - image.width) // 2, (height - image.height) // 2)
+    else:
+        size, position = image.size, (0, 0)
+    if background == 'transparent':
+        canvas = Image.new('RGBA', size, (0, 0, 0, 0))
+    elif background == 'gradient':
+        ramp = Image.linear_gradient('L').resize(size)
+        canvas = ImageOps.colorize(ramp, color, color2).convert('RGBA')
+    else:
+        canvas = Image.new('RGBA', size, color)
+    canvas.alpha_composite(image, position)
+    return canvas
 
 
 def protected(fn):
@@ -83,6 +90,16 @@ def process():
     if not key:
         return jsonify(error='API-nøkkelen er ikke konfigurert.'), 503
     options = None
+    background = request.form.get('background', 'solid')
+    color, color2 = request.form.get('color', '#ffffff'), request.form.get('color2', '#ffffff')
+    export = request.form.get('format', 'png')
+    shadow = request.form.get('shadow', 'off')
+    try:
+        if background not in ('solid', 'transparent', 'gradient') or export not in ('png', 'jpeg', 'webp') or shadow not in ('off', 'on') or (background == 'transparent' and export == 'jpeg'):
+            raise ValueError('invalid options')
+        ImageColor.getrgb(color); ImageColor.getrgb(color2)
+    except ValueError:
+        return jsonify(error='Kontroller bakgrunn og filformat. Gjennomsiktig bakgrunn krever PNG eller WebP.'), 400
     if request.form.get('resize') == 'on':
         try:
             width, height = int(request.form['width']), int(request.form['height'])
@@ -106,7 +123,8 @@ def process():
         return jsonify(error='Velg en gyldig JPG-, PNG- eller WebP-fil.'), 400
     headers = {'Authorization': f'Bearer {key}', 'X-Idempotency-Key': str(uuid.uuid4()), 'Prefer': 'wait=60'}
     try:
-        response = requests.post(f'{API}/tools/mask/edit', headers=headers,
+        tool = 'ai-shadows' if shadow == 'on' else 'mask'
+        response = requests.post(f'{API}/tools/{tool}/edit', headers=headers,
                                  files={'image': (file.filename or 'image', data)}, timeout=75)
         if response.status_code == 402:
             return jsonify(error='PhotoFig-kvoten er brukt opp.'), 402
@@ -126,11 +144,12 @@ def process():
         result = requests.get(job['resultUrl'], timeout=30)
         result.raise_for_status()
         with Image.open(io.BytesIO(result.content)) as image:
-            white = compose_image(image, options)
+            white = compose_image(image, options, background, color, color2)
             output = io.BytesIO()
-            white.save(output, 'PNG')
+            if export == 'jpeg': white = white.convert('RGB')
+            white.save(output, format={'png': 'PNG', 'jpeg': 'JPEG', 'webp': 'WEBP'}[export], **({'quality': 95} if export != 'png' else {}))
         output.seek(0)
-        return send_file(output, mimetype='image/png', download_name='bilde-hvit-bakgrunn.png')
+        return send_file(output, mimetype={'png': 'image/png', 'jpeg': 'image/jpeg', 'webp': 'image/webp'}[export], download_name='bilde.' + ('jpg' if export == 'jpeg' else export))
     except (requests.RequestException, ValueError, KeyError, OSError):
         return jsonify(error='Kunne ikke behandle bildet. Prøv igjen senere.'), 502
 
