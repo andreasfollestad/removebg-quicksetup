@@ -13,28 +13,78 @@
     button, .download { display: inline-block; background: #245c45; color: white; border: 0; border-radius: 8px; padding: 13px 20px; font: inherit; font-weight: 650; cursor: pointer; text-decoration: none; margin-top: 18px; }
     button:disabled { opacity: .55; cursor: wait; } .hint { color: #68766e; font-size: 14px; } #status, .error { color: #9d342f; } img { display: block; max-width: 100%; max-height: 420px; margin-top: 24px; border: 1px solid #dedfd8; }
     [hidden] { display: none !important; } :focus-visible { outline: 3px solid #c88c31; outline-offset: 3px; }
+    .dropzone { border: 2px dashed #a9b9ac; border-radius: 12px; padding: 28px; text-align: center; background: #f8faf7; }
+    .dropzone.dragging { border-color: #245c45; background: #eaf3ed; } .dropzone input { border: 0; padding: 8px 0; }
+    .secondary { background: #e9eee9; color: #245c45; } #files, #results { padding-left: 20px; overflow-wrap: anywhere; } #status { color: #245c45; }
   </style>
 </head>
 <body><header>◒ &nbsp; Hvit bakgrunn</header><main>
   <h1>Gi bildet en ren bakgrunn.</h1>
-  <p class="intro">Fjern bakgrunnen og last ned bildet med hvit bakgrunn.</p>
+  <p class="intro">Fjern bakgrunnen fra ett eller flere bilder og lagre dem med hvit bakgrunn.</p>
   <div class="panel">
     {% if not authenticated %}
     <form action="/login" method="post"><label for="password">Passord</label><input id="password" name="password" type="password" autocomplete="current-password" required><button type="submit">Logg inn</button>{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}</form>
     {% else %}
-    <form id="upload"><label for="image">Velg et bilde</label><input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp" required><p class="hint">JPG, PNG eller WebP · maks 10 MB</p><button id="submit" type="submit">Fjern bakgrunn</button></form>
-    <p id="status" role="status" aria-live="polite"></p><img id="preview" alt="Ferdig bilde med hvit bakgrunn" hidden><a id="download" class="download" download="bilde-hvit-bakgrunn.png" hidden>Last ned bildet</a>
+    <form id="upload">
+      <div id="dropzone" class="dropzone"><label for="image">Dra bilder hit, eller velg filer</label><input id="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><p class="hint">JPG, PNG eller WebP · maks 10 MB per bilde</p></div>
+      <p id="selection">Ingen bilder valgt.</p><ul id="files"></ul>
+      <button id="folder" class="secondary" type="button">Velg mappe for ferdige bilder</button><p id="folder-name" class="hint">Ingen mappe valgt.</p>
+      <button id="submit" type="submit">Fjern bakgrunn</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p><ul id="results"></ul>
     <script>
-      const form = document.querySelector('#upload'), status = document.querySelector('#status'), button = document.querySelector('#submit'), preview = document.querySelector('#preview'), download = document.querySelector('#download');
-      let objectUrl;
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault(); button.disabled = true; status.textContent = 'Behandler bildet. Dette kan ta litt tid …'; preview.hidden = true; download.hidden = true;
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        try {
-          const response = await fetch('/process', { method: 'POST', body: new FormData(form) });
-          if (!response.ok) { let message = 'Noe gikk galt. Prøv igjen.'; try { message = (await response.json()).error || message; } catch (_) {} throw new Error(message); }
-          objectUrl = URL.createObjectURL(await response.blob()); preview.src = objectUrl; download.href = objectUrl; preview.hidden = false; download.hidden = false; status.textContent = 'Bildet er klart!';
-        } catch (error) { status.textContent = error.message || 'Noe gikk galt. Prøv igjen.'; } finally { button.disabled = false; }
+      const form = document.querySelector('#upload'), input = document.querySelector('#image'), dropzone = document.querySelector('#dropzone'), status = document.querySelector('#status'), button = document.querySelector('#submit'), folderButton = document.querySelector('#folder'), folderName = document.querySelector('#folder-name'), selection = document.querySelector('#selection'), filesList = document.querySelector('#files'), results = document.querySelector('#results');
+      let files = [], folder = null, busy = false;
+      function selectFiles(chosen) {
+        files = Array.from(chosen); filesList.replaceChildren();
+        selection.textContent = files.length ? `${files.length} bilde(r) valgt.` : 'Ingen bilder valgt.';
+        for (const file of files) { const item = document.createElement('li'); item.textContent = file.name; filesList.append(item); }
+      }
+      input.addEventListener('change', () => selectFiles(input.files));
+      for (const type of ['dragenter', 'dragover']) dropzone.addEventListener(type, event => { event.preventDefault(); if (!busy) dropzone.classList.add('dragging'); });
+      for (const type of ['dragleave', 'drop']) dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.remove('dragging'); });
+      dropzone.addEventListener('drop', event => { if (!busy) selectFiles(event.dataTransfer.files); });
+      if (!('showDirectoryPicker' in window)) { folderButton.disabled = true; folderName.textContent = 'Mappevalg støttes ikke i denne nettleseren. Åpne siden i Chrome eller Edge på PC.'; }
+      folderButton.addEventListener('click', async () => {
+        try { folder = await window.showDirectoryPicker({ mode: 'readwrite' }); folderName.textContent = `Valgt mappe: ${folder.name}`; }
+        catch (error) { if (error.name !== 'AbortError') folderName.textContent = 'Kunne ikke velge mappe. Prøv igjen.'; }
+      });
+      async function saveUnique(blob, filename) {
+        const base = filename.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_') || 'bilde';
+        for (let n = 0; n < 10000; n++) {
+          const name = `${base}-hvit-bakgrunn${n ? `-${n}` : ''}.png`;
+          try { await folder.getFileHandle(name); }
+          catch (error) {
+            if (error.name !== 'NotFoundError') throw error;
+            const handle = await folder.getFileHandle(name, { create: true });
+            const writable = await handle.createWritable();
+            try { await writable.write(blob); await writable.close(); } catch (writeError) { await writable.abort().catch(() => {}); throw writeError; }
+            return name;
+          }
+        }
+        throw new Error('Fant ikke et ledig filnavn.');
+      }
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!files.length) { status.textContent = 'Velg minst ett bilde.'; return; }
+        if (!folder) { status.textContent = 'Velg en mappe før du starter.'; return; }
+        busy = true; button.disabled = true; input.disabled = true; folderButton.disabled = true; results.replaceChildren();
+        let success = 0;
+        for (const [index, file] of files.entries()) {
+          status.textContent = `Behandler bilde ${index + 1} av ${files.length}: ${file.name}`;
+          const item = document.createElement('li'); results.append(item);
+          try {
+            if (file.size > 10 * 1024 * 1024) throw new Error('Bildet er over 10 MB.');
+            const body = new FormData(); body.append('image', file);
+            const response = await fetch('/process', { method: 'POST', body });
+            if (!response.ok) { let message = 'Kunne ikke behandle bildet.'; try { message = (await response.json()).error || message; } catch (_) {} throw new Error(message); }
+            const blob = await response.blob();
+            try { const name = await saveUnique(blob, file.name); item.textContent = `Lagret: ${name}`; success++; }
+            catch (_) { const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `${file.name.replace(/\.[^.]+$/, '')}-hvit-bakgrunn.png`; link.textContent = 'Last ned resultatet manuelt'; item.append(document.createTextNode(`${file.name}: Kunne ikke lagre i mappen. `), link); }
+          } catch (error) { item.textContent = `${file.name}: ${error.message || 'Noe gikk galt.'}`; }
+        }
+        status.textContent = `Ferdig. ${success} av ${files.length} bilder lagret i mappen. Se eventuelle feilmeldinger under.`;
+        busy = false; button.disabled = false; input.disabled = false; folderButton.disabled = false;
       });
     </script>
     {% endif %}
