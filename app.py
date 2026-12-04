@@ -7,7 +7,7 @@ from collections import deque
 from functools import wraps
 
 import requests
-from flask import Flask, abort, jsonify, render_template, request, send_file, session
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 app = Flask(__name__)
@@ -33,6 +33,11 @@ def index():
     return render_template('index.html', authenticated=session.get('authenticated', False))
 
 
+@app.get('/login')
+def login_page():
+    return redirect(url_for('index'))
+
+
 @app.post('/login')
 def login():
     now = time.monotonic()
@@ -46,7 +51,7 @@ def login():
         return render_template('index.html', authenticated=False, error='Feil passord.'), 401
     session.clear()
     session['authenticated'] = True
-    return render_template('index.html', authenticated=True)
+    return redirect(url_for('index'))
 
 
 @app.post('/process')
