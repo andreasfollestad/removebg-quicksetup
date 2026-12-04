@@ -19,6 +19,28 @@ API = 'https://api.photofig.com/v1'
 login_attempts = deque()
 
 
+def compose_image(image, options):
+    image = ImageOps.exif_transpose(image).convert('RGBA')
+    if options:
+        width, height, mode, padding = options
+        bounds = image.getchannel('A').getbbox()
+        if not bounds:
+            raise ValueError('empty cutout')
+        image = image.crop(bounds)
+        inner_width = max(1, round(width * (1 - 2 * padding / 100)))
+        inner_height = max(1, round(height * (1 - 2 * padding / 100)))
+        if mode == 'fill':
+            image = ImageOps.fit(image, (inner_width, inner_height), method=Image.Resampling.LANCZOS)
+        else:
+            image = ImageOps.contain(image, (inner_width, inner_height), method=Image.Resampling.LANCZOS)
+        canvas = Image.new('RGBA', (width, height), 'white')
+        canvas.alpha_composite(image, ((width - image.width) // 2, (height - image.height) // 2))
+        return canvas.convert('RGB')
+    canvas = Image.new('RGBA', image.size, 'white')
+    canvas.alpha_composite(image)
+    return canvas.convert('RGB')
+
+
 def protected(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
@@ -60,6 +82,17 @@ def process():
     key = os.environ.get('PHOTOFIG_API_KEY')
     if not key:
         return jsonify(error='API-nøkkelen er ikke konfigurert.'), 503
+    options = None
+    if request.form.get('resize') == 'on':
+        try:
+            width, height = int(request.form['width']), int(request.form['height'])
+            padding = int(request.form['padding'])
+            mode = request.form['mode']
+            if not (100 <= width <= 4096 and 100 <= height <= 4096 and 0 <= padding <= 45 and mode in ('fit', 'fill')):
+                raise ValueError('invalid options')
+            options = (width, height, mode, padding)
+        except (ValueError, KeyError):
+            return jsonify(error='Kontroller størrelsen og luft rundt produktet.'), 400
     file = request.files.get('image')
     if not file:
         return jsonify(error='Velg et bilde først.'), 400
@@ -93,11 +126,9 @@ def process():
         result = requests.get(job['resultUrl'], timeout=30)
         result.raise_for_status()
         with Image.open(io.BytesIO(result.content)) as image:
-            image = ImageOps.exif_transpose(image).convert('RGBA')
-            white = Image.new('RGBA', image.size, 'white')
-            white.alpha_composite(image)
+            white = compose_image(image, options)
             output = io.BytesIO()
-            white.convert('RGB').save(output, 'PNG')
+            white.save(output, 'PNG')
         output.seek(0)
         return send_file(output, mimetype='image/png', download_name='bilde-hvit-bakgrunn.png')
     except (requests.RequestException, ValueError, KeyError, OSError):
