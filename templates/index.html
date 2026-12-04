@@ -132,11 +132,32 @@
         }
         throw new Error('Fant ikke et ledig filnavn.');
       }
+      async function imageDimensions(file) {
+        const url = URL.createObjectURL(file);
+        try {
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          return [image.naturalWidth, image.naturalHeight];
+        } finally { URL.revokeObjectURL(url); }
+      }
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const pending = files.filter(entry => !entry.done);
         if (!pending.length) { status.textContent = 'Velg minst ett bilde som ikke er ferdig behandlet.'; return; }
         if (!folder) { status.textContent = 'Velg en mappe før du starter.'; return; }
+        if (resize.checked) {
+          const width = Number(form.elements.width.value), height = Number(form.elements.height.value);
+          if (!Number.isInteger(width) || !Number.isInteger(height) || width < 100 || width > 4096 || height < 100 || height > 4096 || form.elements.padding.value === '') { status.textContent = 'Kontroller størrelsen og luft rundt produktet.'; return; }
+          const small = [];
+          for (const entry of pending) {
+            try {
+              const [w, h] = await imageDimensions(entry.file);
+              if (width > w * 2 || height > h * 2) small.push(`${entry.file.name} (${w} × ${h} px)`);
+            } catch (_) { /* Serveren validerer ugyldige filer. */ }
+          }
+          if (small.length && !window.confirm(`${small.length} bilde(r) er mye mindre enn valgt størrelse og kan bli uklare:\n\n${small.slice(0, 5).join('\n')}${small.length > 5 ? '\n…' : ''}\n\nBruk helst originalbilder med høyere oppløsning. Vil du fortsette likevel?`)) return;
+        }
         const resizeOptions = new FormData(form);
         busy = true; button.disabled = true; input.disabled = true; folderButton.disabled = true; clearResults.disabled = true; settings.disabled = true; renderFiles();
         let success = 0;
