@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: removebg-quicksetup
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --timeout 180
+    envVars:
+      - key: PHOTOFIG_API_KEY
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
